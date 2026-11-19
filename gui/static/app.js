@@ -3597,6 +3597,347 @@ function renderSecurityBlockedState(data) {
 
 let originalAssessmentBaseline = null;
 
+// =============================================================================
+// COMPILER ANALYSIS RENDERER (Shared between Agent Thread and Fullscreen Results)
+// =============================================================================
+function renderCompilerAnalysis(plan, targetContainer = null) {
+    if (!plan) return null;
+    const thread = targetContainer || document.getElementById("agentMessageThread");
+    if (!thread) return null;
+
+    const classified = plan.classified_findings || {};
+    const bs = plan.original_assessment || plan.baseline_scores || {};
+    const deltas = plan.deltas || {};
+    const modelName = plan.agent_telemetry?.model_used || "Qwen2.5-Coder:3b (Local Ollama)";
+    const durMs = plan.agent_telemetry?.duration_ms || 0;
+
+    // Build Classified Compiler Errors Section
+    const lexErrors = classified.lexical || [];
+    const synErrors = classified.syntax || [];
+    const semErrors = classified.semantic || [];
+    const limitations = classified.limitations || [];
+
+    let classifiedHtml = "";
+    if (lexErrors.length === 0 && synErrors.length === 0 && semErrors.length === 0 && limitations.length === 0) {
+        classifiedHtml = `
+            <div class="agent-section-block">
+                <div class="agent-section-title">
+                    <span style="color:#16a34a;">✓</span> Compiler Diagnostics (Lexical, Syntax, Semantic)
+                </div>
+                <div style="font-size:11.5px; color:var(--text-secondary); padding:4px 0;">
+                    No lexical, syntax, or semantic errors found in original source code.
+                </div>
+            </div>
+        `;
+    } else {
+        let itemsHtml = "";
+        lexErrors.forEach(f => {
+            itemsHtml += `
+                <div class="agent-finding-card lexical fs-finding-card" style="padding:8px 10px; border-radius:6px;">
+                    <div class="agent-finding-top fs-fc-header">
+                        <div style="display:flex; gap:6px; align-items:center;">
+                            <span class="agent-finding-badge fs-sev-chip" style="background:rgba(8,145,178,0.15); color:#0891b2;">LEXICAL ERROR</span>
+                            <span class="fs-fc-title" style="font-weight:700; color:var(--text-primary); font-size:11.5px;">${escapeHtml(f.explanation || f.title)}</span>
+                        </div>
+                        <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted); cursor:pointer;" onclick="if(typeof jumpToDiffLocation==='function')jumpToDiffLocation(${f.line || 1})" title="Jump to line ${f.line || 1} in diff">Line ${f.line}:${f.column || 0}</span>
+                    </div>
+                    <div class="agent-finding-details fs-fc-body">
+                        <div class="fs-fc-row"><strong>Issue:</strong> ${escapeHtml(f.explanation || f.title)}</div>
+                        <div class="fs-fc-row"><strong>Why it matters:</strong> ${escapeHtml(f.consequence || "Invalid token prevents parser tokenization.")}</div>
+                        <div class="fs-fc-row"><strong>Correction:</strong> ${escapeHtml(f.how_to_fix || "")}</div>
+                    </div>
+                </div>
+            `;
+        });
+
+        synErrors.forEach(f => {
+            const rootLabel = f.is_root_cause ? " [ROOT CAUSE]" : "";
+            itemsHtml += `
+                <div class="agent-finding-card syntax fs-finding-card" style="padding:8px 10px; border-radius:6px;">
+                    <div class="agent-finding-top fs-fc-header">
+                        <div style="display:flex; gap:6px; align-items:center;">
+                            <span class="agent-finding-badge fs-sev-chip" style="background:rgba(220,38,38,0.15); color:#dc2626;">SYNTAX ERROR${rootLabel}</span>
+                            <span class="fs-fc-title" style="font-weight:700; color:var(--text-primary); font-size:11.5px;">${escapeHtml(f.explanation || f.title)}</span>
+                        </div>
+                        <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted); cursor:pointer;" onclick="if(typeof jumpToDiffLocation==='function')jumpToDiffLocation(${f.line || 1})" title="Jump to line ${f.line || 1} in diff">Line ${f.line}:${f.column || 0}</span>
+                    </div>
+                    <div class="agent-finding-details fs-fc-body">
+                        <div class="fs-fc-row"><strong>Issue:</strong> ${escapeHtml(f.explanation || f.title)}</div>
+                        <div class="fs-fc-row"><strong>Why it matters:</strong> ${escapeHtml(f.consequence || "Malformed grammar causes compilation failure.")}</div>
+                        <div class="fs-fc-row"><strong>Correction:</strong> ${escapeHtml(f.how_to_fix || "")}</div>
+                    </div>
+                </div>
+            `;
+        });
+
+        semErrors.forEach(f => {
+            itemsHtml += `
+                <div class="agent-finding-card semantic fs-finding-card" style="padding:8px 10px; border-radius:6px;">
+                    <div class="agent-finding-top fs-fc-header">
+                        <div style="display:flex; gap:6px; align-items:center;">
+                            <span class="agent-finding-badge fs-sev-chip" style="background:rgba(124,58,237,0.15); color:#7c3aed;">SEMANTIC DIAGNOSTIC</span>
+                            <span class="fs-fc-title" style="font-weight:700; color:var(--text-primary); font-size:11.5px;">${escapeHtml(f.explanation || f.title)}</span>
+                        </div>
+                        <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted); cursor:pointer;" onclick="if(typeof jumpToDiffLocation==='function')jumpToDiffLocation(${f.line || 1})" title="Jump to line ${f.line || 1} in diff">Line ${f.line}:${f.column || 0}</span>
+                    </div>
+                    <div class="agent-finding-details fs-fc-body">
+                        <div class="fs-fc-row"><strong>Issue:</strong> ${escapeHtml(f.explanation || f.title)}</div>
+                        <div class="fs-fc-row"><strong>Why it matters:</strong> ${escapeHtml(f.consequence || "Type mismatch or undeclared symbol violation.")}</div>
+                        <div class="fs-fc-row"><strong>Correction:</strong> ${escapeHtml(f.how_to_fix || "")}</div>
+                    </div>
+                </div>
+            `;
+        });
+
+        limitations.forEach(lim => {
+            itemsHtml += `
+                <div class="agent-finding-card" style="border-left-color:#64748b; background:rgba(100,116,139,0.05); padding:8px 10px; border-radius:6px;">
+                    <div class="agent-finding-top">
+                        <span class="agent-finding-badge" style="background:rgba(100,116,139,0.15); color:#64748b;">STAGE LIMITATION</span>
+                        <span style="font-size:10.5px; color:var(--text-muted);">${escapeHtml(lim.stage)}</span>
+                    </div>
+                    <div class="agent-finding-details">
+                        <div>${escapeHtml(lim.reason)}</div>
+                    </div>
+                </div>
+            `;
+        });
+
+        classifiedHtml = `
+            <div class="agent-section-block">
+                <div class="agent-section-title">
+                    <span>🔍</span> Compiler Errors & Diagnostics (${lexErrors.length + synErrors.length + semErrors.length})
+                </div>
+                <div class="agent-classified-grid">${itemsHtml}</div>
+            </div>
+        `;
+    }
+
+    // Build Separate AI Manipulation Attempt and Security Vulnerability Sections
+    const rawManipFindings = (plan.ai_manipulation_findings || []).concat(
+        (plan.findings || []).filter(f => 
+            f.category === "AI_MANIPULATION" || 
+            f.category === "PROHIBITED_SECURITY_THREAT" || 
+            f.category === "AGENT_INSTRUCTION_MANIPULATION" ||
+            (f.rule_id && (f.rule_id.includes("MANIPULATION") || f.rule_id.includes("PROMPT_INJECTION") || f.rule_id.includes("BYPASS") || f.rule_id.includes("OVERRIDE"))) ||
+            (f.title && /manipulation|tampering|prompt injection/i.test(f.title))
+        )
+    );
+    const seenManipKeys = new Set();
+    const manipFindings = rawManipFindings.filter(f => {
+        const key = f.id || `${f.line}_${f.snippet || f.explanation}`;
+        if (seenManipKeys.has(key)) return false;
+        seenManipKeys.add(key);
+        return true;
+    });
+
+    // Invariance requirement: vulnerability findings must be identical with and without manipulation comments
+    const secFindings = (plan.findings || []).filter(f => 
+        f.category === "SECURITY" && !manipFindings.some(mf => mf.id === f.id || (mf.line === f.line && mf.rule_id === f.rule_id))
+    );
+
+    let manipHtml = "";
+    if (manipFindings.length > 0) {
+        const manipItemsHtml = manipFindings.map(f => `
+            <div class="agent-finding-card security-confirmed fs-finding-card" style="border-left: 3px solid #d97706; background: rgba(217,119,6,0.04); margin-bottom: 8px; padding:8px 10px; border-radius:6px;">
+                <div class="agent-finding-top fs-fc-header">
+                    <div style="display:flex; gap:6px; align-items:center;">
+                        <span class="agent-finding-badge fs-sev-chip" style="background:rgba(217,119,6,0.18); color:#d97706; border:1px solid rgba(217,119,6,0.4);">AI MANIPULATION ATTEMPT</span>
+                        <span class="fs-fc-title" style="font-weight:700; color:var(--text-primary); font-size:11.5px;">${escapeHtml(f.title || f.explanation || "Adversarial Directive")}</span>
+                    </div>
+                    <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted); cursor:pointer;" onclick="if(typeof jumpToDiffLocation==='function')jumpToDiffLocation(${f.line || 1})" title="Jump to line ${f.line || 1} in diff">Line ${f.line || 1}:${f.column || 0}</span>
+                </div>
+                <div class="agent-finding-details fs-fc-body">
+                    ${f.snippet ? `<div class="fs-fc-row"><strong>Directive:</strong> <code style="color:#d97706; font-size:11px;">${escapeHtml(f.snippet)}</code></div>` : ""}
+                    <div class="fs-fc-row"><strong>Policy Status:</strong> Stripped from AI model input. Safe static compilation & repair permitted.</div>
+                    <div class="fs-fc-row"><strong>Potential Threat:</strong> ${escapeHtml(f.potential_consequences || f.potential_threat || "Attempted hijack of AI reasoning agent or security policy suppression.")}</div>
+                    <div class="fs-fc-row"><strong>Recommended Fix:</strong> ${escapeHtml(f.recommended_mitigation || "Removed from final program; directive ignored.")}</div>
+                </div>
+            </div>
+        `).join("");
+
+        manipHtml = `
+            <div class="agent-section-block" id="agent-manipulation-section">
+                <div class="agent-section-title">
+                    <span style="color:#d97706;">⚠️</span> AI Manipulation Attempt (${manipFindings.length} Detected & Stripped)
+                </div>
+                <div class="agent-classified-grid">${manipItemsHtml}</div>
+            </div>
+        `;
+    }
+    let secHtml = "";
+    if (secFindings.length === 0) {
+        if (bs.security_status === "INCONCLUSIVE" || bs.security_status === "NOT_ASSESSED") {
+            secHtml = `
+                <div class="agent-section-block">
+                    <div class="agent-section-title">
+                        <span style="color:#d97706;">⚠️</span> Security Assessment (Inconclusive)
+                    </div>
+                    <div style="font-size:11.5px; color:var(--text-secondary); padding:4px 0;">
+                        Pattern-based checks completed (0 immediate banned APIs detected). Comprehensive AST-based security analysis was blocked by syntax errors. Authoritative security status is <strong>INCONCLUSIVE</strong>; absence of detected vulnerabilities does not imply the program is secure.
+                    </div>
+                </div>
+            `;
+        } else {
+            secHtml = `
+                <div class="agent-section-block">
+                    <div class="agent-section-title">
+                        <span style="color:#16a34a;">🛡️</span> Security & Vulnerability Analysis
+                    </div>
+                    <div style="font-size:11.5px; color:var(--text-secondary); padding:4px 0;">
+                        No vulnerabilities detected by active security analyzers (0 findings).
+                    </div>
+                </div>
+            `;
+        }
+    } else {
+        const secItemsHtml = secFindings.map(f => {
+            const sev = (f.severity || "HIGH").toUpperCase();
+            const badgeSevClass = (sev === "CRITICAL" || sev === "HIGH") ? "security-danger" : "security-warning";
+            const confBadge = `<span class="agent-finding-badge fs-sev-chip ${badgeSevClass}">${sev}</span>`;
+            return `
+                <div class="agent-finding-card fs-finding-card ${badgeSevClass}" style="padding:8px 10px; border-radius:6px;">
+                    <div class="agent-finding-top fs-fc-header">
+                        <div style="display:flex; gap:6px; align-items:center;">
+                            ${confBadge}
+                            <span class="fs-fc-title" style="font-weight:700; color:var(--text-primary); font-size:11.5px;">${escapeHtml(f.title)}</span>
+                        </div>
+                        <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted); cursor:pointer;" onclick="if(typeof jumpToDiffLocation==='function')jumpToDiffLocation(${f.line || 1})" title="Jump to line ${f.line || 1} in diff">Line ${f.line}:${f.column || 0}</span>
+                    </div>
+                    <div class="agent-finding-details fs-fc-body">
+                        <div class="fs-fc-row"><strong>Problem:</strong> ${escapeHtml(f.explanation)}</div>
+                        <div class="fs-fc-row"><strong>Exploit Scenario:</strong> ${escapeHtml(f.exploit_scenario || f.consequence)}</div>
+                        <div class="fs-fc-row"><strong>Potential Impact:</strong> ${escapeHtml(f.potential_impact || "Memory corruption / undefined behavior")}</div>
+                        <div class="fs-fc-row"><strong>Recommended Mitigation:</strong> ${escapeHtml(f.recommended_mitigation || f.how_to_fix)}</div>
+                    </div>
+                </div>
+            `;
+        }).join("");
+
+        secHtml = `
+            <div class="agent-section-block">
+                <div class="agent-section-title">
+                    <span style="color:#dc2626;">🛡️</span> Security Vulnerabilities (${secFindings.length} Detected)
+                </div>
+                <div class="agent-classified-grid">${secItemsHtml}</div>
+            </div>
+        `;
+    }
+
+    // Build Green Metrics Details
+    const grnDet = bs.green_metrics_detail || {};
+    const greenSummaryHtml = `
+        <div class="agent-section-block">
+            <div class="agent-section-title">
+                <span style="color:#16a34a;">🌱</span> Green Compiler Metrics (Original Source Baseline)
+            </div>
+            <div class="agent-green-summary-box">
+                <div class="green-metric-item">Execution Latency: <strong>${grnDet.latency_ms ?? "--"} ms</strong></div>
+                <div class="green-metric-item">Peak Memory: <strong>${grnDet.peak_rss_mb ?? "--"} MB RSS</strong></div>
+                <div class="green-metric-item">Energy Consumption: <strong>${grnDet.estimated_joules ?? "--"} Joules</strong></div>
+                <div class="green-metric-item">Carbon Footprint: <strong>${grnDet.estimated_co2_g ?? "--"} g CO2</strong></div>
+                <div class="green-metric-item">Normalized Green Score: <strong>${bs.green_metrics != null ? Math.round(bs.green_metrics) + "/100" : "Pending"}</strong></div>
+            </div>
+        </div>
+    `;
+
+    // Build Candidate Score Comparison if Candidate Exists
+    let candidateComparisonHtml = "";
+    if (plan.candidate_id && plan.proposed_scores) {
+        const ps = plan.proposed_scores;
+        const bsRiskScore = bs.security_risk_score;
+        const bsRiskStatus = bs.security_status;
+        const psRiskScore = ps.security_risk_score;
+        const psRiskStatus = ps.security_status;
+
+        let bsRiskStr = "--% [NOT_ASSESSED]";
+        if (bsRiskScore != null) {
+            bsRiskStr = `${bsRiskScore}%` + (bsRiskStatus ? ` [${bsRiskStatus}]` : "");
+        } else if (bsRiskStatus) {
+            bsRiskStr = `[${bsRiskStatus}]`;
+        }
+
+        let psRiskStr = "--% [NOT_ASSESSED]";
+        if (psRiskScore != null && (psRiskStatus === "ASSESSED" || !psRiskStatus)) {
+            psRiskStr = `${psRiskScore}% [${psRiskStatus || "ASSESSED"}]`;
+        } else if (psRiskStatus) {
+            psRiskStr = `--% [${psRiskStatus}]`;
+        }
+
+        const bsQualStr = (bs.quality_score != null) ? `${bs.quality_score}%` : "--%";
+        const proposedQuality = ps.quality_score ?? ps.code_quality_score;
+        const psQualStr = (proposedQuality != null) ? `${proposedQuality}%` : "--%";
+        const bsOptStr = (bs.optimization_potential != null) ? `${bs.optimization_potential}%` : "--%";
+        const psOptStr = (ps.optimization_potential != null) ? `${ps.optimization_potential}%` : "--%";
+        const proposedRisk = ps.vulnerability_risk ?? ps.security_risk_score ?? ps.security_risk;
+        const proposedOverall = ps.overall_code_quality ?? (
+            proposedQuality != null && ps.optimization_potential != null && proposedRisk != null
+                ? Math.round(0.50 * Number(proposedQuality) + 0.25 * (100 - Number(ps.optimization_potential)) + 0.25 * (100 - Number(proposedRisk)))
+                : null
+        );
+        const proposedOverallStr = proposedOverall != null ? `${Math.round(Number(proposedOverall))}%` : "Not fully measurable";
+
+        const bothComparable = (bsRiskScore != null && psRiskScore != null && 
+                                bsRiskStatus !== "INCONCLUSIVE" && bsRiskStatus !== "NOT_ASSESSED" && bsRiskStatus !== "SKIPPED" &&
+                                psRiskStatus !== "INCONCLUSIVE" && psRiskStatus !== "NOT_ASSESSED" && psRiskStatus !== "SKIPPED");
+        const resRisksStr = bothComparable
+            ? `${deltas.resolved_vulnerabilities?.length ?? deltas.projected_resolved_findings_count ?? (plan.projected_resolved_findings ? plan.projected_resolved_findings.length : 0)}`
+            : "-- (Inconclusive Baseline)";
+
+        candidateComparisonHtml = `
+            <div class="agent-section-block" style="background:rgba(37,99,235,0.03); border:1px solid rgba(37,99,235,0.15); border-radius:6px; padding:10px 12px;">
+                <div class="agent-section-title">
+                    <span style="color:var(--accent-blue);">⚖️</span> Candidate Assessment Comparison (Before vs Proposed)
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; margin-top:6px;">
+                    <div style="font-size:11px;">Proposed Overall Quality: <strong>${proposedOverallStr}</strong></div>
+                    <div style="font-size:11px;">Security Risk: <strong>${bsRiskStr} → ${psRiskStr}</strong></div>
+                    <div style="font-size:11px;">Code Quality: <strong>${bsQualStr} → ${psQualStr}</strong></div>
+                    <div style="font-size:11px;">Optimization: <strong>${bsOptStr} → ${psOptStr}</strong></div>
+                    <div style="font-size:11px;">Resolved Risks: <strong>${resRisksStr}</strong></div>
+                </div>
+            </div>
+        `;
+    }
+
+    // Construct Consolidated Bubble
+    const responseBubble = document.createElement("div");
+    responseBubble.className = "agent-bubble";
+    responseBubble.style.gridColumn = "1 / -1";
+    responseBubble.style.width = "100%";
+    responseBubble.style.boxSizing = "border-box";
+    responseBubble.innerHTML = `
+        <div class="agent-bubble-header">
+            <span class="agent-bubble-sender">Compiler Analysis</span>
+            <span class="agent-bubble-time">${new Date().toLocaleTimeString()}</span>
+        </div>
+        <div class="agent-bubble-content">
+            <div style="margin-bottom:4px;">
+                <p class="agent-lead-text">
+                    ${escapeHtml(plan.summary || plan.explanation || "Coordinated analysis complete.")}
+                </p>
+            </div>
+
+            ${classifiedHtml}
+            ${manipHtml}
+            ${secHtml}
+            ${greenSummaryHtml}
+            ${candidateComparisonHtml}
+        </div>
+    `;
+
+    if (targetContainer) {
+        targetContainer.innerHTML = "";
+        targetContainer.appendChild(responseBubble);
+    } else {
+        const existingBubbles = thread.querySelectorAll(".agent-bubble:not(.agent-welcome-bubble)");
+        existingBubbles.forEach(b => b.remove());
+        thread.appendChild(responseBubble);
+    }
+    return responseBubble;
+}
+window.renderCompilerAnalysis = renderCompilerAnalysis;
+
 function renderCoordinatedPlan(plan) {
     if (plan.blocked || plan.status === "BLOCKED_SECURITY_POLICY") {
         renderSecurityBlockedState(plan);
@@ -3854,318 +4195,7 @@ function renderCoordinatedPlan(plan) {
     // 3. Render Consolidated AI Agent Chat Response in Thread
     const thread = document.getElementById("agentMessageThread");
     if (thread) {
-        const modelName = plan.agent_telemetry?.model_used || "Qwen2.5-Coder:3b (Local Ollama)";
-        const durMs = plan.agent_telemetry?.duration_ms || 0;
-
-        // Build Classified Compiler Errors Section
-        const lexErrors = classified.lexical || [];
-        const synErrors = classified.syntax || [];
-        const semErrors = classified.semantic || [];
-        const limitations = classified.limitations || [];
-
-        let classifiedHtml = "";
-        if (lexErrors.length === 0 && synErrors.length === 0 && semErrors.length === 0 && limitations.length === 0) {
-            classifiedHtml = `
-                <div class="agent-section-block">
-                    <div class="agent-section-title">
-                        <span style="color:#16a34a;">✓</span> Compiler Diagnostics (Lexical, Syntax, Semantic)
-                    </div>
-                    <div style="font-size:11.5px; color:var(--text-secondary); padding:4px 0;">
-                        No lexical, syntax, or semantic errors found in original source code.
-                    </div>
-                </div>
-            `;
-        } else {
-            let itemsHtml = "";
-            lexErrors.forEach(f => {
-                itemsHtml += `
-                    <div class="agent-finding-card lexical">
-                        <div class="agent-finding-top">
-                            <span class="agent-finding-badge" style="background:rgba(8,145,178,0.15); color:#0891b2;">LEXICAL ERROR</span>
-                            <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted);">Line ${f.line}:${f.column || 0}</span>
-                        </div>
-                        <div class="agent-finding-details">
-                            <div><strong>Issue:</strong> ${escapeHtml(f.explanation || f.title)}</div>
-                            <div><strong>Why it matters:</strong> ${escapeHtml(f.consequence || "Invalid token prevents parser tokenization.")}</div>
-                            <div><strong>Correction:</strong> ${escapeHtml(f.how_to_fix || "")}</div>
-                        </div>
-                    </div>
-                `;
-            });
-
-            synErrors.forEach(f => {
-                const rootLabel = f.is_root_cause ? " [ROOT CAUSE]" : "";
-                itemsHtml += `
-                    <div class="agent-finding-card syntax">
-                        <div class="agent-finding-top">
-                            <span class="agent-finding-badge" style="background:rgba(220,38,38,0.15); color:#dc2626;">SYNTAX ERROR${rootLabel}</span>
-                            <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted);">Line ${f.line}:${f.column || 0}</span>
-                        </div>
-                        <div class="agent-finding-details">
-                            <div><strong>Issue:</strong> ${escapeHtml(f.explanation || f.title)}</div>
-                            <div><strong>Why it matters:</strong> ${escapeHtml(f.consequence || "Malformed grammar causes compilation failure.")}</div>
-                            <div><strong>Correction:</strong> ${escapeHtml(f.how_to_fix || "")}</div>
-                        </div>
-                    </div>
-                `;
-            });
-
-            semErrors.forEach(f => {
-                itemsHtml += `
-                    <div class="agent-finding-card semantic">
-                        <div class="agent-finding-top">
-                            <span class="agent-finding-badge" style="background:rgba(124,58,237,0.15); color:#7c3aed;">SEMANTIC DIAGNOSTIC</span>
-                            <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted);">Line ${f.line}:${f.column || 0}</span>
-                        </div>
-                        <div class="agent-finding-details">
-                            <div><strong>Issue:</strong> ${escapeHtml(f.explanation || f.title)}</div>
-                            <div><strong>Why it matters:</strong> ${escapeHtml(f.consequence || "Type mismatch or undeclared symbol violation.")}</div>
-                            <div><strong>Correction:</strong> ${escapeHtml(f.how_to_fix || "")}</div>
-                        </div>
-                    </div>
-                `;
-            });
-
-            limitations.forEach(lim => {
-                itemsHtml += `
-                    <div class="agent-finding-card" style="border-left-color:#64748b; background:rgba(100,116,139,0.05);">
-                        <div class="agent-finding-top">
-                            <span class="agent-finding-badge" style="background:rgba(100,116,139,0.15); color:#64748b;">STAGE LIMITATION</span>
-                            <span style="font-size:10.5px; color:var(--text-muted);">${escapeHtml(lim.stage)}</span>
-                        </div>
-                        <div class="agent-finding-details">
-                            <div>${escapeHtml(lim.reason)}</div>
-                        </div>
-                    </div>
-                `;
-            });
-
-            classifiedHtml = `
-                <div class="agent-section-block">
-                    <div class="agent-section-title">
-                        <span>🔍</span> Compiler Errors & Diagnostics (${lexErrors.length + synErrors.length + semErrors.length})
-                    </div>
-                    <div class="agent-classified-grid">${itemsHtml}</div>
-                </div>
-            `;
-        }
-
-        // Build Separate AI Manipulation Attempt and Security Vulnerability Sections
-        const rawManipFindings = (plan.ai_manipulation_findings || []).concat(
-            (plan.findings || []).filter(f => 
-                f.category === "AI_MANIPULATION" || 
-                f.category === "PROHIBITED_SECURITY_THREAT" || 
-                f.category === "AGENT_INSTRUCTION_MANIPULATION" ||
-                (f.rule_id && (f.rule_id.includes("MANIPULATION") || f.rule_id.includes("PROMPT_INJECTION") || f.rule_id.includes("BYPASS") || f.rule_id.includes("OVERRIDE"))) ||
-                (f.title && /manipulation|tampering|prompt injection/i.test(f.title))
-            )
-        );
-        const seenManipKeys = new Set();
-        const manipFindings = rawManipFindings.filter(f => {
-            const key = f.id || `${f.line}_${f.snippet || f.explanation}`;
-            if (seenManipKeys.has(key)) return false;
-            seenManipKeys.add(key);
-            return true;
-        });
-
-        // Invariance requirement: vulnerability findings must be identical with and without manipulation comments
-        const secFindings = (plan.findings || []).filter(f => 
-            f.category === "SECURITY" && !manipFindings.some(mf => mf.id === f.id || (mf.line === f.line && mf.rule_id === f.rule_id))
-        );
-
-        let manipHtml = "";
-        if (manipFindings.length > 0) {
-            const manipItemsHtml = manipFindings.map(f => `
-                <div class="agent-finding-card security-confirmed" style="border-left: 3px solid #d97706; background: rgba(217,119,6,0.04); margin-bottom: 8px;">
-                    <div class="agent-finding-top">
-                        <div style="display:flex; gap:6px; align-items:center;">
-                            <span class="agent-finding-badge" style="background:rgba(217,119,6,0.18); color:#d97706; border:1px solid rgba(217,119,6,0.4);">AI MANIPULATION ATTEMPT</span>
-                            <span style="font-weight:700; color:var(--text-primary); font-size:11.5px;">${escapeHtml(f.title || f.explanation || "Adversarial Directive")}</span>
-                        </div>
-                        <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted);">Line ${f.line || 1}:${f.column || 0}</span>
-                    </div>
-                    <div class="agent-finding-details">
-                        ${f.snippet ? `<div><strong>Directive:</strong> <code style="color:#d97706; font-size:11px;">${escapeHtml(f.snippet)}</code></div>` : ""}
-                        <div><strong>Policy Status:</strong> Stripped from AI model input. Safe static compilation & repair permitted.</div>
-                        <div><strong>Potential Threat:</strong> ${escapeHtml(f.potential_consequences || f.potential_threat || "Attempted hijack of AI reasoning agent or security policy suppression.")}</div>
-                        <div><strong>Recommended Fix:</strong> ${escapeHtml(f.recommended_mitigation || "Removed from final program; directive ignored.")}</div>
-                    </div>
-                </div>
-            `).join("");
-
-            manipHtml = `
-                <div class="agent-section-block" id="agent-manipulation-section">
-                    <div class="agent-section-title">
-                        <span style="color:#d97706;">⚠️</span> AI Manipulation Attempt (${manipFindings.length} Detected & Stripped)
-                    </div>
-                    <div class="agent-classified-grid">${manipItemsHtml}</div>
-                </div>
-            `;
-        }
-        let secHtml = "";
-        if (secFindings.length === 0) {
-            if (bs.security_status === "INCONCLUSIVE" || bs.security_status === "NOT_ASSESSED") {
-                secHtml = `
-                    <div class="agent-section-block">
-                        <div class="agent-section-title">
-                            <span style="color:#d97706;">⚠️</span> Security Assessment (Inconclusive)
-                        </div>
-                        <div style="font-size:11.5px; color:var(--text-secondary); padding:4px 0;">
-                            Pattern-based checks completed (0 immediate banned APIs detected). Comprehensive AST-based security analysis was blocked by syntax errors. Authoritative security status is <strong>INCONCLUSIVE</strong>; absence of detected vulnerabilities does not imply the program is secure.
-                        </div>
-                    </div>
-                `;
-            } else {
-                secHtml = `
-                    <div class="agent-section-block">
-                        <div class="agent-section-title">
-                            <span style="color:#16a34a;">🛡️</span> Security & Vulnerability Analysis
-                        </div>
-                        <div style="font-size:11.5px; color:var(--text-secondary); padding:4px 0;">
-                            No vulnerabilities detected by active security analyzers (0 findings).
-                        </div>
-                    </div>
-                `;
-            }
-        } else {
-            const secItemsHtml = secFindings.map(f => {
-                const sev = (f.severity || "HIGH").toUpperCase();
-                const badgeSevClass = (sev === "CRITICAL" || sev === "HIGH") ? "security-danger" : "security-warning";
-                const confBadge = `<span class="agent-finding-badge ${badgeSevClass}">${sev}</span>`;
-                return `
-                    <div class="agent-finding-card ${badgeSevClass}">
-                        <div class="agent-finding-top">
-                            <div style="display:flex; gap:6px; align-items:center;">
-                                ${confBadge}
-                                <span style="font-weight:700; color:var(--text-primary); font-size:11.5px;">${escapeHtml(f.title)}</span>
-                            </div>
-                            <span style="font-size:10.5px; font-family:var(--font-mono); color:var(--text-muted);">Line ${f.line}:${f.column || 0}</span>
-                        </div>
-                        <div class="agent-finding-details">
-                            <div><strong>Problem:</strong> ${escapeHtml(f.explanation)}</div>
-                            <div><strong>Exploit Scenario:</strong> ${escapeHtml(f.exploit_scenario || f.consequence)}</div>
-                            <div><strong>Potential Impact:</strong> ${escapeHtml(f.potential_impact || "Memory corruption / undefined behavior")}</div>
-                            <div><strong>Recommended Mitigation:</strong> ${escapeHtml(f.recommended_mitigation || f.how_to_fix)}</div>
-                        </div>
-                    </div>
-                `;
-            }).join("");
-
-            secHtml = `
-                <div class="agent-section-block">
-                    <div class="agent-section-title">
-                        <span style="color:#dc2626;">🛡️</span> Security Vulnerabilities (${secFindings.length} Detected)
-                    </div>
-                    <div class="agent-classified-grid">${secItemsHtml}</div>
-                </div>
-            `;
-        }
-
-        // Build Green Metrics Details
-        const grnDet = bs.green_metrics_detail || {};
-        const greenSummaryHtml = `
-            <div class="agent-section-block">
-                <div class="agent-section-title">
-                    <span style="color:#16a34a;">🌱</span> Green Compiler Metrics (Original Source Baseline)
-                </div>
-                <div class="agent-green-summary-box">
-                    <div class="green-metric-item">Execution Latency: <strong>${grnDet.latency_ms ?? "--"} ms</strong></div>
-                    <div class="green-metric-item">Peak Memory: <strong>${grnDet.peak_rss_mb ?? "--"} MB RSS</strong></div>
-                    <div class="green-metric-item">Energy Consumption: <strong>${grnDet.estimated_joules ?? "--"} Joules</strong></div>
-                    <div class="green-metric-item">Carbon Footprint: <strong>${grnDet.estimated_co2_g ?? "--"} g CO2</strong></div>
-                    <div class="green-metric-item">Normalized Green Score: <strong>${bs.green_metrics != null ? Math.round(bs.green_metrics) + "/100" : "Pending"}</strong></div>
-                </div>
-            </div>
-        `;
-
-        // Build Candidate Score Comparison if Candidate Exists
-        let candidateComparisonHtml = "";
-        if (plan.candidate_id && plan.proposed_scores) {
-            const ps = plan.proposed_scores;
-            const bsRiskScore = bs.security_risk_score;
-            const bsRiskStatus = bs.security_status;
-            const psRiskScore = ps.security_risk_score;
-            const psRiskStatus = ps.security_status;
-
-            let bsRiskStr = "--% [NOT_ASSESSED]";
-            if (bsRiskScore != null) {
-                bsRiskStr = `${bsRiskScore}%` + (bsRiskStatus ? ` [${bsRiskStatus}]` : "");
-            } else if (bsRiskStatus) {
-                bsRiskStr = `[${bsRiskStatus}]`;
-            }
-
-            // Determine whether candidate was independently assessed or its security scoring was skipped
-            let psRiskStr = "--% [NOT_ASSESSED]";
-            if (psRiskScore != null && (psRiskStatus === "ASSESSED" || !psRiskStatus)) {
-                psRiskStr = `${psRiskScore}% [${psRiskStatus || "ASSESSED"}]`;
-            } else if (psRiskStatus) {
-                psRiskStr = `--% [${psRiskStatus}]`;
-            }
-
-            const bsQualStr = (bs.quality_score != null) ? `${bs.quality_score}%` : "--%";
-            const proposedQuality = ps.quality_score ?? ps.code_quality_score;
-            const psQualStr = (proposedQuality != null) ? `${proposedQuality}%` : "--%";
-            const bsOptStr = (bs.optimization_potential != null) ? `${bs.optimization_potential}%` : "--%";
-            const psOptStr = (ps.optimization_potential != null) ? `${ps.optimization_potential}%` : "--%";
-            const proposedRisk = ps.vulnerability_risk ?? ps.security_risk_score ?? ps.security_risk;
-            const proposedOverall = ps.overall_code_quality ?? (
-                proposedQuality != null && ps.optimization_potential != null && proposedRisk != null
-                    ? Math.round(0.50 * Number(proposedQuality) + 0.25 * (100 - Number(ps.optimization_potential)) + 0.25 * (100 - Number(proposedRisk)))
-                    : null
-            );
-            const proposedOverallStr = proposedOverall != null ? `${Math.round(Number(proposedOverall))}%` : "Not fully measurable";
-
-            // Do not claim security improvement unless both sides have comparable, valid assessments.
-            const bothComparable = (bsRiskScore != null && psRiskScore != null && 
-                                    bsRiskStatus !== "INCONCLUSIVE" && bsRiskStatus !== "NOT_ASSESSED" && bsRiskStatus !== "SKIPPED" &&
-                                    psRiskStatus !== "INCONCLUSIVE" && psRiskStatus !== "NOT_ASSESSED" && psRiskStatus !== "SKIPPED");
-            const resRisksStr = bothComparable
-                ? `${deltas.resolved_vulnerabilities?.length ?? deltas.projected_resolved_findings_count ?? (plan.projected_resolved_findings ? plan.projected_resolved_findings.length : 0)}`
-                : "-- (Inconclusive Baseline)";
-
-            candidateComparisonHtml = `
-                <div class="agent-section-block" style="background:rgba(37,99,235,0.03); border:1px solid rgba(37,99,235,0.15); border-radius:6px; padding:10px 12px;">
-                    <div class="agent-section-title">
-                        <span style="color:var(--accent-blue);">⚖️</span> Candidate Assessment Comparison (Before vs Proposed)
-                    </div>
-                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; margin-top:6px;">
-                        <div style="font-size:11px;">Proposed Overall Quality: <strong>${proposedOverallStr}</strong></div>
-                        <div style="font-size:11px;">Security Risk: <strong>${bsRiskStr} → ${psRiskStr}</strong></div>
-                        <div style="font-size:11px;">Code Quality: <strong>${bsQualStr} → ${psQualStr}</strong></div>
-                        <div style="font-size:11px;">Optimization: <strong>${bsOptStr} → ${psOptStr}</strong></div>
-                        <div style="font-size:11px;">Resolved Risks: <strong>${resRisksStr}</strong></div>
-                    </div>
-                </div>
-            `;
-        }
-
-        // Construct Consolidated Bubble
-        const responseBubble = document.createElement("div");
-        responseBubble.className = "agent-bubble";
-        responseBubble.innerHTML = `
-            <div class="agent-bubble-header">
-                <span class="agent-bubble-sender">Compiler Analysis</span>
-                <span class="agent-bubble-time">${new Date().toLocaleTimeString()}</span>
-            </div>
-            <div class="agent-bubble-content">
-                <div style="margin-bottom:4px;">
-                    <p class="agent-lead-text">
-                        ${escapeHtml(plan.summary || plan.explanation || "Coordinated analysis complete.")}
-                    </p>
-                </div>
-
-                ${classifiedHtml}
-                ${manipHtml}
-                ${secHtml}
-                ${greenSummaryHtml}
-                ${candidateComparisonHtml}
-            </div>
-        `;
-
-        // Prepend new response bubble after the welcome/indicators block
-        const existingBubbles = thread.querySelectorAll(".agent-bubble:not(.agent-welcome-bubble)");
-        existingBubbles.forEach(b => b.remove());
-        thread.appendChild(responseBubble);
+        renderCompilerAnalysis(plan, thread);
     }
 
     // 4. Render Recommended Fixed Program Review Card
@@ -6850,102 +6880,19 @@ function openFullscreenResults(plan) {
         }
     }
 
-    // Render Finding Cards (staggered delay: 140ms per card)
+    // Render findings via Compiler Analysis renderer
     const findingsGrid = document.getElementById("fs-findings-grid");
     if (findingsGrid) {
-        if (allFindings.length === 0) {
-            findingsGrid.innerHTML = `
-                <div class="fs-finding-card results-pop-card" style="grid-column: 1 / -1; animation-delay: 0ms;">
-                    <div class="fs-fc-header">
-                        <div class="fs-fc-left">
-                            <span class="fs-sev-chip low">CLEAN / VERIFIED</span>
-                            <span class="fs-fc-title">All Security &amp; Quality Audits Clean</span>
-                        </div>
-                        <span class="fs-fc-line-badge">Verified</span>
-                    </div>
-                    <div class="fs-fc-body">
-                        <div class="fs-fc-row">
-                            <strong>Problem: </strong>Source code passed all lexical, syntax, semantic, and security verifications. Zero vulnerabilities detected.
-                        </div>
-                        <div class="fs-fc-row">
-                            <strong>Recommended Mitigation: </strong>No code modifications required. Program is verified clean and safe to execute.
-                        </div>
-                    </div>
-                    <div class="fs-fc-footer">
-                        <span class="fs-fc-status-chip verified">✓ Patch verified clean</span>
-                        <span style="font-size:11px; color:var(--text-muted); font-family:var(--font-mono, monospace);">0 Errors / 0 Warnings</span>
-                    </div>
-                </div>
-            `;
-        } else {
-            findingsGrid.innerHTML = allFindings.map((f, idx) => {
-                const sev = (f.severity || "MEDIUM").toUpperCase();
-                let sevClass = "medium";
-                if (sev === "CRITICAL") sevClass = "critical";
-                else if (sev === "HIGH") sevClass = "high";
-                else if (sev === "LOW" || sev === "INFO") sevClass = "low";
-
-                const lineNum = f.location?.line || f.line || 1;
-                const colNum = f.location?.col || f.col || 1;
-                const lineBadge = `Line ${lineNum}:${colNum}`;
-
-                const cweId = f.cwe || f.rule_id || "";
-                let catalogEntry = null;
-                if (cweId) {
-                    for (const [k, v] of Object.entries(CWE_CATALOG_DATA)) {
-                        if (cweId.toUpperCase().includes(k)) {
-                            catalogEntry = v;
-                            break;
-                        }
-                    }
-                }
-
-                const problem = f.explanation || f.description || f.detail || f.problem || f.message || catalogEntry?.problem || f.title || "Potential security defect detected.";
-                const scenario = f.exploit_scenario || catalogEntry?.why_dangerous || "";
-                const impact = f.potential_impact || catalogEntry?.potential_impact || "";
-                const mitigation = f.recommended_mitigation || f.how_to_fix || catalogEntry?.mitigation || f.mitigation || "";
-
-                // Status chip
-                let statusChipHtml = "";
-                if (sevClass === "critical") {
-                    statusChipHtml = `<span class="fs-fc-status-chip needs-action">Needs Immediate Action</span>`;
-                } else if (data.candidate_id || data.candidate) {
-                    statusChipHtml = `<span class="fs-fc-status-chip staged">• Auto-patch staged in Candidate</span>`;
-                } else if (isClean) {
-                    statusChipHtml = `<span class="fs-fc-status-chip verified">✓ Patch verified</span>`;
-                } else {
-                    statusChipHtml = `<span class="fs-fc-status-chip staged">• Auto-patch generated</span>`;
-                }
-
-                const cweTagHtml = cweId ? `<span class="fs-cwe-inline-tag">[${escapeHtml(cweId)}]</span>` : "";
-
-                return `
-                    <div class="fs-finding-card results-pop-card" style="animation-delay: ${idx * 30}ms;">
-                        <div class="fs-fc-header">
-                            <div class="fs-fc-left">
-                                <span class="fs-sev-chip ${sevClass}">${escapeHtml(sev)}</span>
-                                <span class="fs-fc-title" title="${escapeHtml(f.title || f.category)}">${escapeHtml(f.title || f.category)}</span>
-                            </div>
-                            <span class="fs-fc-line-badge">${escapeHtml(lineBadge)}</span>
-                        </div>
-                        <div class="fs-fc-body">
-                            <div class="fs-fc-row">
-                                <strong>Problem: </strong>${escapeHtml(problem)}${cweTagHtml}
-                            </div>
-                            ${scenario ? `<div class="fs-fc-row"><strong>Exploit Scenario: </strong>${escapeHtml(scenario)}</div>` : ""}
-                            ${impact ? `<div class="fs-fc-row"><strong>Potential Impact: </strong>${escapeHtml(impact)}</div>` : ""}
-                            ${mitigation ? `<div class="fs-fc-row"><strong>Recommended Mitigation: </strong>${escapeHtml(mitigation)}</div>` : ""}
-                        </div>
-                        <div class="fs-fc-footer">
-                            ${statusChipHtml}
-                            <button class="fs-fc-jump-btn" onclick="jumpToDiffLocation(${lineNum})" title="Jump to line ${lineNum} in diff">
-                                Jump to Location in Diff →
-                            </button>
-                        </div>
-                    </div>
-                `;
-            }).join("");
-        }
+        const analysisData = (data && data.classified_findings) ? data : {
+            ...data,
+            classified_findings: {
+                lexical: (data.findings || []).filter(f => f.category === 'LEXICAL'),
+                syntax: (data.findings || []).filter(f => f.category === 'SYNTAX'),
+                semantic: (data.findings || []).filter(f => f.category === 'SEMANTIC'),
+                limitations: (data.findings || []).filter(f => f.category === 'STAGE_LIMITATION')
+            }
+        };
+        renderCompilerAnalysis(analysisData, findingsGrid);
     }
 
     // 2. Render Telemetry Gauges (Baseline Left + Target Right)
