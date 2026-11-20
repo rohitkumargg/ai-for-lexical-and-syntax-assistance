@@ -1,17 +1,39 @@
 ﻿# SimpleC AI-Assisted Compiler & Security IDE
 
-SimpleC is an intelligent, privacy-first compiler IDE and multi-stage security analysis engine providing automated lexical, syntactic, semantic, and security vulnerability repair for C and Python source code.
+**Developer / Author:** ROHIT KUMAR GUPTA  
+**Roll No / Student ID:** 25csb1a74  
+**Project:** AI-Assisted Multi-Stage Compiler & Security Remediation IDE (Desktop Application)
+
+---
+
+## Overview
+
+**SimpleC** is an intelligent, offline, privacy-first **Desktop Compiler IDE** and multi-stage security analysis engine. It provides automated lexical, syntactic, semantic, and security vulnerability repair for C and Python source code.
+
+Operating natively via an **Electron desktop shell** connected to an isolated Python IPC backend, SimpleC operates with **zero cloud dependencies** and **no exposed open network ports**—executing all neural repairs locally through **Qwen2.5-Coder** via Ollama.
 
 ---
 
 ## Table of Contents
-1. [Prerequisites](#prerequisites)
-2. [Step 1: Install Python Dependencies](#step-1-install-python-dependencies)
-3. [Step 2: Install Local AI Model (Ollama)](#step-2-install-local-ai-model-ollama)
-4. [Step 3: Run the Application](#step-3-run-the-application)
-5. [How to Use the System](#how-to-use-the-system)
-6. [Troubleshooting & FAQ](#troubleshooting--faq)
-7. [Static Analysis Boundaries & Policies](#static-analysis-boundaries--policies)
+1. [Developer Information](#developer-information)
+2. [Prerequisites](#prerequisites)
+3. [Step 1: Install Python Dependencies](#step-1-install-python-dependencies)
+4. [Step 2: Install Local AI Model (Ollama)](#step-2-install-local-ai-model-ollama)
+5. [Step 3: Run the Desktop Application](#step-3-run-the-desktop-application)
+6. [System Architecture](#system-architecture)
+7. [How to Use the System](#how-to-use-the-system)
+8. [Compiler Pipeline & Security Gates](#compiler-pipeline--security-gates)
+9. [Troubleshooting & FAQ](#troubleshooting--faq)
+10. [Static Analysis Boundaries & Policies](#static-analysis-boundaries--policies)
+
+---
+
+## Developer Information
+
+- **Name:** ROHIT KUMAR GUPTA
+- **Roll Number:** 25csb1a74
+- **Application Architecture:** Native Desktop Electron Application with Subprocess JSON-RPC IPC
+- **Repository:** SimpleC AI-Assisted Compiler IDE
 
 ---
 
@@ -21,7 +43,8 @@ Before starting, ensure the following core tools are installed on your machine a
 
 | Tool | Minimum Version | Purpose | Installation Guide |
 | :--- | :--- | :--- | :--- |
-| **Python** | 3.10+ (up to 3.14) | Application runtime | [python.org](https://www.python.org/downloads/) (enable *"Add Python to PATH"*) |
+| **Node.js & npm** | 18+ | Native desktop Electron runtime | [nodejs.org](https://nodejs.org/) |
+| **Python** | 3.10+ (up to 3.14) | Desktop analysis & repair engine | [python.org](https://www.python.org/downloads/) (enable *"Add Python to PATH"*) |
 | **GCC** | 9+ | C code compilation & verification | Windows: MinGW-w64 / MSYS2<br>Ubuntu/Debian: `sudo apt install build-essential`<br>macOS: `xcode-select --install` |
 | **Java (JRE/JDK)** | 11+ | ANTLR4 syntax parsing runtime | [Adoptium Temurin](https://adoptium.net/) or `winget install EclipseAdoptium.Temurin.17.JRE` |
 | **Ollama** | Latest | Local offline AI inference | [ollama.com](https://ollama.com/download) |
@@ -30,23 +53,16 @@ Before starting, ensure the following core tools are installed on your machine a
 
 ## Step 1: Install Python Dependencies
 
-Open a terminal in the project directory (where `app.py` and `requirements.txt` are located) and run:
+Open a terminal in the project directory (where `requirements.txt` is located) and run:
 
 ```bash
 pip install -r requirements.txt
 ```
 
 Core dependencies installed:
-- `Flask`: Local web IDE backend and API router.
 - `antlr4-python3-runtime`: Abstract syntax tree generation and grammar validation.
 - `psutil`: Process management, execution limits, and green metrics.
 - `pytest`: Automated test verification.
-
-*(Optional)* If running headless browser automated tests:
-```bash
-pip install playwright
-playwright install chromium
-```
 
 ---
 
@@ -69,30 +85,71 @@ SimpleC uses a local, privacy-first **Qwen2.5-Coder** model for complex, context
 
 ---
 
-## Step 3: Run the Application
+## Step 3: Run the Desktop Application
 
-### Option A: Web IDE (Recommended & Fastest)
+SimpleC runs exclusively as a native **Desktop Application**.
 
-In your terminal, run:
+### Option A: Launch from Source via Electron
 
-```bash
-python app.py
+1. Install Node dependencies (first time only):
+   ```bash
+   npm install
+   ```
+
+2. Launch the desktop IDE:
+   ```bash
+   npm start
+   ```
+
+### Option B: Run Prebuilt Executable
+
+You can directly run the packaged executable without terminal commands:
+
+```text
+dist/win-unpacked/SimpleC AI-Assisted Compiler IDE.exe
 ```
 
-The server will initialize and automatically open your default browser to:
-👉 **`http://127.0.0.1:5000`**
+*(Or use the desktop shortcut created by the installer).*
 
-### Option B: Electron Desktop App (Optional)
+---
 
-If you have Node.js installed and prefer a native desktop window:
+## System Architecture
 
-```bash
-npm install
-npm start
+SimpleC is engineered as a secure, standalone **Desktop Application**:
+
+```
++-------------------------------------------------------------------+
+|               SimpleC Desktop Application (Electron)              |
+|                                                                   |
+|   +-----------------------+           +-----------------------+   |
+|   |   Monaco Code Editor  |           | Animated Metrics View |   |
+|   +-----------------------+           +-----------------------+   |
+|   | Side-by-Side Diff     |           | AI Manipulation Cards |   |
+|   +-----------------------+           +-----------------------+   |
++---------------------------------+---------------------------------+
+                                  |
+               Context Bridge (preload.js) via IPC
+                                  |
+                                  v
++-------------------------------------------------------------------+
+|               Python Desktop IPC Engine (backend_ipc.py)          |
+|                                                                   |
+|   - Multi-Stage Compiler Pipeline (Lexical, Syntax, Semantic)     |
+|   - Security & Adversarial Taint Analysis (CWE-676, Injection)    |
+|   - Deterministic Rule Engine + Local Qwen2.5-Coder Repair        |
+|   - Green Compiler Energy & Code Quality Scoring                  |
++-------------------------------------------------------------------+
+                                  |
+                          Direct Local Call
+                                  v
++-------------------------------------------------------------------+
+|                      Local Ollama AI Runtime                      |
+|                  Model: qwen2.5-coder:3b / 7b                     |
++-------------------------------------------------------------------+
 ```
 
-Or run the packaged executable:
-`dist/win-unpacked/SimpleC AI-Assisted Compiler IDE.exe`
+- **Zero Open Ports**: Does not listen on any network socket or localhost port. All communications flow through internal, bidirectional JSON-RPC IPC streams.
+- **Privacy-First**: Zero code leaves your computer. All AST analysis, compilation, and neural inference occur locally.
 
 ---
 
@@ -103,7 +160,7 @@ Or run the packaged executable:
    - Or pick any pre-built scenario from the **Examples** menu (e.g. syntax errors, prompt injection tests, memory safety bugs).
 2. **Execute Analysis & Automated Repair**:
    - Click the green **Run Program** button.
-   - The multi-stage pipeline executes:
+   - The tiered compilation pipeline executes:
      1. **Lexical Analysis**: Token validation and invalid character detection.
      2. **Syntax Parsing**: Full ANTLR4 grammar tree parsing.
      3. **Semantic Analysis**: Symbol resolution, scope auditing, type safety.
@@ -120,25 +177,32 @@ Or run the packaged executable:
        - *Poor Code %* `[INVERSE Q]`
        - *Vulnerability Risk %* `[RISK INDEX]`
        *(Featuring synchronized animated vertical gradient bars)*
-     - **Active Defects Found**: Categorized breakdown with explanations.
+     - **Active Defects Found**: Categorized breakdown with severity badges and detailed explanations.
      - **Side-by-Side Diff**: Review proposed repair vs. original code.
    - Click **Apply Patch** to update your editor with the verified fix, or **Reject Patch** to discard.
+
+---
+
+## Compiler Pipeline & Security Gates
+
+SimpleC enforces a strict multi-tier verification process:
+- **Deterministic Fixes First**: Common syntax slips (missing semicolons, unmatched parentheses, simple typos) are resolved instantaneously using deterministic AST transformations.
+- **Context-Aware Neural Escalation**: Semantic defects and complex control-flow issues escalate to **Qwen2.5-Coder** running locally in Ollama.
+- **Attack Corpus Isolation**: Adversarial manipulation attempts (prompt injection, memory poisoning, credential leakage, cascading hallucinations) are isolated via `compiler/attack_corpus_resolver.py`, neutralising directives and securing the generated repair.
+- **Green Metrics Engine**: Evaluates CPU cycles, memory allocation, and compilation energy efficiency, producing a normalized score out of 100.
 
 ---
 
 ## Troubleshooting & FAQ
 
 - **"Ollama service unavailable"**:
-  Ensure Ollama is running (`http://127.0.0.1:11434` should say *"Ollama is running"* in your browser). Run `ollama pull qwen2.5-coder:3b`.
+  Ensure Ollama is running (`ollama serve` in a terminal or check your system tray). Run `ollama pull qwen2.5-coder:3b`.
 - **"GCC not found"**:
   Verify GCC is installed and on your PATH by running `gcc --version` in a fresh terminal.
 - **"Java not found"**:
   Verify Java is installed and on your PATH by running `java -version`.
-- **"Port 5000 is in use"**:
-  Close any existing `app.py` process, or in PowerShell run:
-  `Stop-Process -Id (Get-NetTCPConnection -LocalPort 5000).OwningProcess -Force`
-- **Browser does not open automatically**:
-  Manually open your browser and go to `http://127.0.0.1:5000`.
+- **"Electron fails to launch or npm start error"**:
+  Ensure Node.js is installed (`node -v`) and run `npm install` inside the project folder.
 
 ---
 

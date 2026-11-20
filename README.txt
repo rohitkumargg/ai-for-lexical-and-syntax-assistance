@@ -1,9 +1,13 @@
 ﻿================================================================================
            SimpleC AI-Assisted Compiler & Security IDE
 ================================================================================
+Developer: ROHIT KUMAR GUPTA
+Roll No:   25csb1a74
+Platform:  Native Electron Desktop Application
+================================================================================
 
 Welcome to SimpleC! This guide walks you through setting up and running the
-entire system from scratch on a new machine.
+desktop application on your machine.
 
 
 --------------------------------------------------------------------------------
@@ -12,7 +16,7 @@ TABLE OF CONTENTS
 1. System Requirements & Prerequisites
 2. Step 1: Install Python Dependencies
 3. Step 2: Install and Set Up the Local AI Model (Ollama)
-4. Step 3: Run the Application
+4. Step 3: Run the Desktop Application
 5. How to Use the System (Quick Tour)
 6. Troubleshooting & Common Issues
 
@@ -23,36 +27,37 @@ TABLE OF CONTENTS
 
 Ensure you have the following tools installed and available on your PATH:
 
-1. Python 3.10, 3.11, 3.12, 3.13, or 3.14
+1. Node.js & npm (v18 or higher)
+   - Download: https://nodejs.org/
+   - Verify in terminal:
+       node --version
+       npm --version
+
+2. Python 3.10, 3.11, 3.12, 3.13, or 3.14
    - Download: https://www.python.org/downloads/
    - Note: On Windows, check "Add Python to PATH" during installation.
    - Verify in terminal:
        python --version
 
-2. GCC (GNU Compiler Collection)
+3. GCC (GNU Compiler Collection)
    - Required for native C compilation and verification.
-   - Windows: Install MinGW-w64 (via MSYS2, WinLibs, or `winget install -e --id MSYS2.MSYS2`)
-   - Linux (Ubuntu/Debian):
-       sudo apt update && sudo apt install build-essential
-   - macOS:
-       xcode-select --install
+   - Windows: Install MinGW-w64 (via MSYS2 or WinLibs)
+   - Linux: sudo apt install build-essential
+   - macOS: xcode-select --install
    - Verify in terminal:
        gcc --version
 
-3. Java Runtime (JRE / JDK 11 or higher)
+4. Java Runtime (JRE / JDK 11 or higher)
    - Required for the ANTLR4 syntax parsing runtime.
-   - Windows: Download from https://adoptium.net/ or via winget:
-       winget install EclipseAdoptium.Temurin.17.JRE
-   - Linux:
-       sudo apt install default-jre
-   - macOS:
-       brew install openjdk
+   - Windows: https://adoptium.net/ or winget install EclipseAdoptium.Temurin.17.JRE
+   - Linux: sudo apt install default-jre
+   - macOS: brew install openjdk
    - Verify in terminal:
        java -version
 
-4. Ollama (Local AI Model Runner)
+5. Ollama (Local AI Model Runner)
    - Runs local neural code repair models completely offline and securely.
-   - Download and install from: https://ollama.com/download
+   - Download from: https://ollama.com/download
    - Verify in terminal:
        ollama --version
 
@@ -61,20 +66,14 @@ Ensure you have the following tools installed and available on your PATH:
 2. STEP 1: INSTALL PYTHON DEPENDENCIES
 ================================================================================
 
-Open a terminal (PowerShell, Command Prompt, or bash) in the extracted project
-folder (where app.py and requirements.txt are located), and run:
+Open a terminal in the project folder and run:
 
     pip install -r requirements.txt
 
 Core packages installed:
-  - Flask (Web interface server)
   - antlr4-python3-runtime (Syntax tree parsing)
   - psutil (System metrics & process management)
   - pytest (Automated verification)
-
-Optional (only needed if you plan to run automated browser test suites):
-    pip install playwright
-    playwright install chromium
 
 
 ================================================================================
@@ -85,8 +84,7 @@ SimpleC uses a local, privacy-first Qwen2.5-Coder model for intelligent code
 repair and security remediation. No API keys or cloud connections are required.
 
 1. Ensure Ollama is running:
-   - On Windows/macOS: Make sure the Ollama application is launched and running
-     in your system tray.
+   - On Windows/macOS: Make sure Ollama is running in your system tray.
    - On Linux: Run `ollama serve` in a background terminal.
 
 2. Pull the recommended model:
@@ -100,37 +98,27 @@ repair and security remediation. No API keys or cloud connections are required.
 3. Verify the model is ready:
    Run:
        ollama list
-   You should see `qwen2.5-coder:3b` listed.
+   Confirm `qwen2.5-coder:3b` appears in the list.
 
 
 ================================================================================
-4. STEP 3: RUN THE APPLICATION
+4. STEP 3: RUN THE DESKTOP APPLICATION
 ================================================================================
 
-You can run SimpleC either as a Web IDE in your browser (quickest) or as an
-Electron desktop application.
+SimpleC is a standalone desktop application.
 
---- METHOD A: WEB IDE (RECOMMENDED & FASTEST) ---
-
-1. In the project root directory, run:
-
-       python app.py
-
-2. Your default web browser will automatically open to:
-       http://127.0.0.1:5000
-
-   If it doesn't open automatically, simply open your browser and navigate to
-   http://127.0.0.1:5000.
-
---- METHOD B: ELECTRON DESKTOP APP (OPTIONAL) ---
-
-If you have Node.js installed and wish to run the native desktop shell:
-1. Run:
+METHOD 1: Run via npm (Electron)
+---------------------------------
+1. In the project root directory, install dependencies:
        npm install
+
+2. Launch the application:
        npm start
 
-2. Or if running from a prebuilt package:
-   Double-click `dist/win-unpacked/SimpleC AI-Assisted Compiler IDE.exe`.
+METHOD 2: Run Prebuilt Executable
+---------------------------------
+Double-click:
+    dist/win-unpacked/SimpleC AI-Assisted Compiler IDE.exe
 
 
 ================================================================================
@@ -194,17 +182,12 @@ Solution:
   - Install Java (JRE/JDK 11+) and ensure `java` is in your PATH.
   - Test with `java -version`.
 
-Problem: Port 5000 is already in use.
+Problem: "Electron failed to start"
 Solution:
-  - Check if another instance of app.py is running and close it.
-  - On Windows, you can free port 5000 in PowerShell:
-      Stop-Process -Id (Get-NetTCPConnection -LocalPort 5000).OwningProcess -Force
-
-Problem: Browser doesn't open automatically.
-Solution:
-  - Manually visit http://127.0.0.1:5000 in Chrome, Firefox, Edge, or Brave.
+  - Ensure Node.js is installed (`node -v`) and run `npm install`.
 
 
 ================================================================================
+Developer: ROHIT KUMAR GUPTA (25csb1a74)
 For further architecture documentation, see: docs/ARCHITECTURE.md
 ================================================================================
