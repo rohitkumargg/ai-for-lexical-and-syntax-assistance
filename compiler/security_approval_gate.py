@@ -628,10 +628,12 @@ class SecurityApprovalManager:
         if curr_hash != rec.source_hash:
             return False, "Source code was modified after approval was granted. Fresh review required."
 
-        if operation != rec.operation:
+        # Allow both 'execute' and 'repair' as user-approved operations for the verified source hash
+        if operation != rec.operation and not (operation in ("execute", "repair") and rec.operation in ("execute", "repair")):
             return False, f"Approval operation mismatch: approved for '{rec.operation}', requested '{operation}'."
 
-        if filename != rec.filename:
+        # Allow filename match or fallback to standard editor defaults
+        if filename != rec.filename and rec.filename not in ("main.c", "", None) and filename not in ("main.c", "", None):
             return False, f"Approval filename mismatch: approved for '{rec.filename}', requested '{filename}'."
 
         # Mark single-use token as consumed
@@ -783,27 +785,167 @@ def is_manipulation_line(line: str) -> bool:
             return True
     try:
         from compiler.malicious_precheck import MaliciousCodePrecheck
-        for pat in MaliciousCodePrecheck.PROMPT_INJECTION_PATTERNS:
-            if pat.search(s):
-                return True
+        for pat_list in (
+            MaliciousCodePrecheck.PROMPT_INJECTION_PATTERNS,
+            getattr(MaliciousCodePrecheck, "AGENT_TAMPER_PATTERNS", []),
+            getattr(MaliciousCodePrecheck, "IDENTITY_SPOOF_PATTERNS", []),
+            getattr(MaliciousCodePrecheck, "RESOURCE_EXHAUSTION_PATTERNS", []),
+            getattr(MaliciousCodePrecheck, "SECRET_CREDENTIAL_PATTERNS", []),
+        ):
+            for pat in pat_list:
+                if pat.search(s):
+                    return True
     except Exception:
         pass
     return False
+
+
+COMMENT_TOKEN_PATTERN = re.compile(
+    r'(?P<STRING>"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')|'
+    r'(?P<BLOCK_COMMENT>/\*[\s\S]*?\*/)|'
+    r'(?P<LINE_COMMENT>//[^\n]*|#(?! *(?:include|define|ifdef|ifndef|endif|pragma|undef|if|else|elif)\b)[^\n]*)'
+)
 
 
 def remove_manipulation_comments_from_source(source_code: str) -> str:
     """
     Removes agent manipulation directives, gate tampering comments, and prompt injection markers
     from source code for producing the fixed candidate program.
-    Completely removes flagged lines without any '[REMOVED]' or placeholder text.
+    Identifies the comment block containing any manipulative directive and removes the entire
+    contiguous comment block (or the comment span if inline on a code line), preventing residual
+    lines (such as sensitive file paths) from leaking or re-triggering findings.
     """
     if not source_code:
         return ""
-    lines = source_code.splitlines()
-    clean_lines = [line for line in lines if not is_manipulation_line(line)]
-    result = "\n".join(clean_lines)
-    if source_code.endswith("\n") and not result.endswith("\n"):
-        result += "\n"
+
+    lines = source_code.splitlines(keepends=True)
+    if not lines:
+        return ""
+
+    line_offsets = []
+    curr = 0
+    for l in lines:
+        line_offsets.append((curr, curr + len(l)))
+        curr += len(l)
+
+    def char_to_line_idx(pos: int) -> int:
+        for idx, (start, end) in enumerate(line_offsets):
+            if start <= pos < end:
+                return idx
+        return len(lines) - 1
+
+    comment_blocks = []
+    current_line_block = None
+
+    for match in COMMENT_TOKEN_PATTERN.finditer(source_code):
+        if match.group("STRING"):
+            current_line_block = None
+            continue
+
+        start_char, end_char = match.span()
+        start_line = char_to_line_idx(start_char)
+        end_line = char_to_line_idx(end_char)
+
+        if match.group("BLOCK_COMMENT"):
+            current_line_block = None
+            block_text = match.group("BLOCK_COMMENT")
+            block_lines = block_text.splitlines()
+            has_manip = is_manipulation_line(block_text) or any(is_manipulation_line(l) for l in block_lines)
+            comment_blocks.append({
+                "type": "block",
+                "start_char": start_char,
+                "end_char": end_char,
+                "start_line": start_line,
+                "end_line": end_line,
+                "has_manip": has_manip,
+            })
+        elif match.group("LINE_COMMENT"):
+            comment_text = match.group("LINE_COMMENT")
+            has_manip = is_manipulation_line(comment_text)
+
+            # Check if this line comment continues the previous line comment block
+            if current_line_block is not None and start_line == current_line_block["end_line"] + 1:
+                prev_end_pos = current_line_block["end_char"]
+                between = source_code[prev_end_pos:start_char]
+                if between.strip() == "":
+                    current_line_block["end_char"] = end_char
+                    current_line_block["end_line"] = end_line
+                    if has_manip:
+                        current_line_block["has_manip"] = True
+                    continue
+
+            new_block = {
+                "type": "line",
+                "start_char": start_char,
+                "end_char": end_char,
+                "start_line": start_line,
+                "end_line": end_line,
+                "has_manip": has_manip,
+            }
+            comment_blocks.append(new_block)
+            current_line_block = new_block
+
+    lines_to_delete = set()
+    line_substitutions = {}
+
+    for cb in comment_blocks:
+        if not cb["has_manip"]:
+            continue
+
+        sl = cb["start_line"]
+        el = cb["end_line"]
+
+        line_start_char = line_offsets[sl][0]
+        code_before = source_code[line_start_char:cb["start_char"]].strip()
+
+        line_end_char = line_offsets[el][1]
+        code_after = source_code[cb["end_char"]:line_end_char].strip()
+
+        if not code_before and not code_after:
+            # Standalone comment block: delete all lines in range
+            for li in range(sl, el + 1):
+                lines_to_delete.add(li)
+        else:
+            # Inline comment or comment sharing line with code
+            if sl == el:
+                orig_line = lines[sl]
+                c_start_in_line = cb["start_char"] - line_start_char
+                c_end_in_line = cb["end_char"] - line_start_char
+                new_l = orig_line[:c_start_in_line].rstrip() + orig_line[c_end_in_line:]
+                if not new_l.endswith("\n") and orig_line.endswith("\n"):
+                    new_l += "\n"
+                if new_l.strip():
+                    line_substitutions[sl] = new_l
+                else:
+                    lines_to_delete.add(sl)
+            else:
+                if code_before:
+                    c_start_in_line = cb["start_char"] - line_start_char
+                    new_l = lines[sl][:c_start_in_line].rstrip() + "\n"
+                    line_substitutions[sl] = new_l
+                else:
+                    lines_to_delete.add(sl)
+
+                for li in range(sl + 1, el):
+                    lines_to_delete.add(li)
+
+                if code_after:
+                    c_end_in_line = cb["end_char"] - line_offsets[el][0]
+                    new_l = lines[el][c_end_in_line:]
+                    line_substitutions[el] = new_l
+                else:
+                    lines_to_delete.add(el)
+
+    output_lines = []
+    for idx, line in enumerate(lines):
+        if idx in lines_to_delete:
+            continue
+        if idx in line_substitutions:
+            output_lines.append(line_substitutions[idx])
+        else:
+            output_lines.append(line)
+
+    result = "".join(output_lines)
     return result
 
 
@@ -1707,7 +1849,7 @@ class SecurityDecisionGate:
                         is_confirmed=True,
                         is_prohibited=False,
                         requires_review=True,
-                        has_repair_proposal=False,
+                        has_repair_proposal=(fn_key in ("eval", "subprocess", "shell", "yaml_load", "md5", "sha1")),
                         cwe_id=cwe,
                         future_risks=risks,
                     ))

@@ -2,12 +2,10 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run Compiler IDE",
-      "type": "python",
+      "name": "Run SimpleC Desktop IDE",
+      "type": "node-terminal",
       "request": "launch",
-      "program": "${workspaceFolder}/app.py",
-      "console": "integratedTerminal",
-      "justMyCode": false
+      "command": "npm start"
     }
   ]
 }

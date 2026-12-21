@@ -1,0 +1,69 @@
+{
+  "name": "simplec-compiler-ide",
+  "version": "1.0.0",
+  "description": "SimpleC AI-Assisted Compiler IDE",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "electron desktop/main.js",
+    "dist": "electron-builder --win --x64"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rohitkumargg/ai-for-lexical-and-syntax-assistance.git"
+  },
+  "keywords": [],
+  "author": "ROHIT KUMAR GUPTA (25csb1a74)",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "electron": "^45.3.3",
+    "electron-builder": "^26.18.0",
+    "playwright": "^1.65.1"
+  },
+  "build": {
+    "appId": "com.simplec.compileride",
+    "productName": "SimpleC AI-Assisted Compiler IDE",
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SimpleC AI-Assisted Compiler IDE",
+      "deleteAppDataOnUninstall": false
+    },
+    "extraResources": [
+      {
+        "from": "desktop/bin/backend_ipc",
+        "to": "backend_ipc",
+        "filter": [
+          "**/*",
+          "!**/models/**"
+        ]
+      },
+      {
+        "from": "examples",
+        "to": "examples"
+      },
+      {
+        "from": "gui",
+        "to": "gui"
+      }
+    ],
+    "files": [
+      "desktop/main.js",
+      "desktop/preload.js",
+      "preload.js",
+      "gui/**/*",
+      "!models/**",
+      "!**/*.pyc",
+      "!**/__pycache__"
+    ],
+    "directories": {
+      "output": "dist"
+    }
+  }
+}

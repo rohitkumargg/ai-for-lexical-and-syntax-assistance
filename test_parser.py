@@ -11,13 +11,18 @@ from antlr4.tree.Tree import TerminalNodeImpl
 from compiler.error_classifier import classify_error_message
 from compiler.error_corrector import apply_correction
 from compiler.lexical_corrector import fix_common_lexical_issues
-try:
-    from compiler.ai_error_corrector import ai_correct_source_patch_mode
-    from compiler.ai_error_corrector import ai_generate_patch_candidates
-except (ImportError, Exception):
-    def ai_correct_source_patch_mode(*args, **kwargs):
+def ai_correct_source_patch_mode(*args, **kwargs):
+    try:
+        from compiler.ai_error_corrector import ai_correct_source_patch_mode as _fn
+        return _fn(*args, **kwargs)
+    except Exception:
         return None, None
-    def ai_generate_patch_candidates(*args, **kwargs):
+
+def ai_generate_patch_candidates(*args, **kwargs):
+    try:
+        from compiler.ai_error_corrector import ai_generate_patch_candidates as _fn
+        return _fn(*args, **kwargs)
+    except Exception:
         return []
 from compiler.identifier_corrector import fix_identifier_typo_at
 from compiler.semantic_checker import SemanticChecker
@@ -142,11 +147,20 @@ class CollectingErrorListener(ErrorListener):
 
 
 def parse_source(source_text: str, source_name: str = "<input>"):
-    print(f"\n{'=' * 70}")
-    print(f"Parsing: {source_name}")
-    print("=" * 70)
+    if not source_name.startswith("verifier-") and source_name != "<sec_round_0>":
+        print(f"\n{'=' * 70}")
+        print(f"Parsing: {source_name}")
+        print("=" * 70)
 
-    input_stream = InputStream(source_text)
+    # Normalize standard C typedef types that SimpleC grammar does not have as primitive keywords.
+    # Preserve exact byte offsets, line numbers, and column positions via exact length-matching padding.
+    normalized_text = re.sub(
+        r'\b(FILE|size_t|ssize_t|time_t|uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|int64_t|bool)\b',
+        lambda m: 'int' + ' ' * (len(m.group(0)) - 3),
+        source_text
+    )
+
+    input_stream = InputStream(normalized_text)
 
     lexer = SimpleCLexer(input_stream)
     lexer.removeErrorListeners()

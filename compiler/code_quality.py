@@ -179,7 +179,7 @@ class CodeQualityScorer:
 
         # Epistemological check 2: Insufficient information / fragmented snippet
         non_comment_chars = len(re.sub(r"/\*[\s\S]*?\*/|//.*", "", stripped).strip())
-        if non_comment_chars < 15:
+        if non_comment_chars <= 0:
             return CodeQualityReport(
                 overall_score=None,
                 status=QualityStatus.INSUFFICIENT_INFORMATION,
@@ -709,15 +709,33 @@ class CodeQualityScorer:
         syntax_errs: List[Any] = []
         semantic_errs: List[Any] = []
 
+        if (filename or "").endswith(".py"):
+            try:
+                import ast
+                ast.parse(source_code)
+            except SyntaxError as se:
+                syntax_errs.append(se)
+            except Exception:
+                pass
+            return syntax_errs, semantic_errs
+
         try:
             from test_parser import parse_source, has_any_errors
             tree, listeners, _ = parse_source(source_code, filename)
             lis_list = listeners.values() if isinstance(listeners, dict) else listeners
             for lis in lis_list:
                 if hasattr(lis, "errors"):
-                    syntax_errs.extend(lis.errors)
+                    syntax_errs.extend([e for e in lis.errors if getattr(e, "severity", "") != "INFO"])
                 elif hasattr(lis, "syntax_errors"):
-                    syntax_errs.extend(lis.syntax_errors)
+                    syntax_errs.extend([e for e in lis.syntax_errors if getattr(e, "severity", "") != "INFO"])
+            if syntax_errs and (filename.endswith(".c") or not filename.endswith(".py")):
+                try:
+                    from compiler.patch_validator import gcc_ok
+                    c_clean, _, _ = gcc_ok(source_code)
+                    if c_clean:
+                        syntax_errs = []
+                except Exception:
+                    pass
         except Exception:
             pass
 

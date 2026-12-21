@@ -8,7 +8,10 @@ import time
 import hashlib
 import urllib.request
 import urllib.error
+import logging
 from dataclasses import dataclass, field, asdict
+
+logger = logging.getLogger("LocalModels")
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -128,7 +131,7 @@ class FullSourceRepairContract:
 # -------------------------------------------------------------------------
 # Security Guard: Enforce Strictly Local Endpoints
 # -------------------------------------------------------------------------
-_ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+_ALLOWED_LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 def _assert_local_url(url: str) -> None:
     """Ensure no prompts or source code are transmitted to external cloud APIs."""
@@ -227,6 +230,7 @@ class CodeT5Manager:
         reason: str,
         line: int,
         col: int,
+        timeout: Optional[float] = None,
     ) -> Tuple[Optional[str], Optional[str]]:
         """
         Generate a candidate patch using CodeT5 + LoRA.
@@ -236,16 +240,28 @@ class CodeT5Manager:
         if any(w in reason_str for w in ("security", "unbounded", "overflow", "injection", "buffer", "format", "taint", "strcpy", "system", "gets")):
             return None, f"Security finding '{reason}' outside CodeT5 token-patch domain"
 
+        timeout_s = timeout if timeout is not None else float(os.environ.get("CODET5_TIMEOUT_SECONDS", "8.0"))
         try:
+            from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
             from compiler.ai_error_corrector import ai_correct_source_patch_mode
-            candidate, desc = ai_correct_source_patch_mode(
-                source_text=source_text,
-                reason=reason,
-                error_line=line,
-                error_column=col,
-                base_model_path=self.get_base_model_path(),
-                adapter_dir=self.patch_adapter_dir,
-            )
+
+            def _run_inference():
+                return ai_correct_source_patch_mode(
+                    source_text=source_text,
+                    reason=reason,
+                    error_line=line,
+                    error_column=col,
+                    base_model_path=self.get_base_model_path(),
+                    adapter_dir=self.patch_adapter_dir,
+                )
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(_run_inference)
+                try:
+                    candidate, desc = future.result(timeout=timeout_s)
+                except FuturesTimeoutError:
+                    return None, f"CodeT5 inference timed out (>{timeout_s}s)"
+
             self._is_loaded = True
             if candidate and candidate != source_text:
                 return candidate, desc
@@ -334,7 +350,9 @@ class OllamaClient:
         by sending keep_alive: 0.
         """
         target = model_name or self.default_model
-        url = f"{self.base_url}/api/generate"
+        from compiler.agent_security import ensure_loopback_endpoint
+        safe_base = ensure_loopback_endpoint(self.base_url)
+        url = f"{safe_base}/api/generate"
         payload = {
             "model": target,
             "keep_alive": 0,
@@ -403,7 +421,9 @@ class OllamaClient:
         if system_prompt:
             payload["system"] = system_prompt
 
-        url = f"{self.base_url}/api/generate"
+        from compiler.agent_security import ensure_loopback_endpoint
+        safe_base = ensure_loopback_endpoint(self.base_url)
+        url = f"{safe_base}/api/generate"
         to = timeout or self.timeout
         try:
             req = urllib.request.Request(
@@ -486,8 +506,10 @@ class OllamaClient:
                     f"```\n\n"
                     f"INSTRUCTIONS:\n"
                     f"1. Fix the security defect safely using bounded, secure standard alternatives (e.g., fgets, snprintf, bounds validation, initializing memory).\n"
-                    f"2. Return ONLY the complete corrected C code inside a single ```c ... ``` block.\n"
-                    f"3. Do not include markdown conversational commentary or explanations.\n"
+                    f"2. For CWE-78/system()/popen() findings, do not replace system() with popen() or another shell API. Use shell-free argument-vector execution only when the source establishes the intended executable and allowed arguments; never invent an allowlist or change the program's behavior to guess one. If intent cannot be inferred safely, return no candidate and state that user input is needed.\n"
+                    f"3. Never replace a call result or data flow with NULL/0 merely to silence a finding. Keep return values and pointers meaningful, validate input, and handle errors without dereferencing null pointers.\n"
+                    f"4. Return ONLY the complete corrected C code inside a single ```c ... ``` block.\n"
+                    f"5. Do not include markdown conversational commentary or explanations.\n"
                 )
             else:
                 prompt = (
@@ -506,7 +528,9 @@ class OllamaClient:
                     f"3. Do not include markdown conversational commentary or explanations.\n"
                 )
 
-        url = f"{self.base_url}/api/generate"
+        from compiler.agent_security import ensure_loopback_endpoint
+        safe_base = ensure_loopback_endpoint(self.base_url)
+        url = f"{safe_base}/api/generate"
         payload = {
             "model": target_model,
             "prompt": prompt,
@@ -551,6 +575,70 @@ class OllamaClient:
             err_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
             print(f"[{err_str}] [Ollama Abort/Error] generate_fix model={target_model} error={e}")
             return None, f"Ollama inference failed: {str(e)}"
+
+    def generate_whole_file_repair(
+        self,
+        source_text: str,
+        filename: str = "main.c",
+        language: str = "c",
+        issues: Optional[List[str]] = None,
+        feedback: str = "",
+        model_name: Optional[str] = None,
+        timeout: float = 35.0,
+    ) -> Optional[str]:
+        """Generates a complete whole-file repair via local Qwen returning clean markdown-fenced code."""
+        target_model = self.resolve_model_name(model_name)
+        lang = (language or "c").lower()
+        system = (
+            f"You are an expert {lang.upper()} systems security programmer and compiler repair agent. "
+            f"You repair compiler syntax errors, undeclared identifiers, hardcoded secrets/credentials, and security issues. "
+            f"Never hardcode credentials, API keys, passwords, private keys, connection strings, or attack payloads in source code. "
+            f"Replace all secret values with safe environment variable lookups (e.g. getenv()) or safe configuration. "
+            f"DO NOT include any hardcoded fallback or default values containing the secret! If an environment variable is NULL, exit with an error code or handle gracefully. The secret strings, passwords, private keys, connection strings, and API keys must be completely eliminated from the repaired source code (never kept as default, fallback, or comments). "
+            f"In C, getenv() calls must be made INSIDE functions (such as main()), NEVER as initializers for global/static file-scope variables (which causes 'initializer element is not constant' compiler errors). At file scope, declare pointers initialized to NULL and assign them via getenv() inside main(). "
+            f"Return ONLY the complete, corrected {lang.upper()} source code enclosed in ```{lang}\n...\n```. "
+            f"Never omit functions or truncate code. Ensure all required standard library headers are included."
+        )
+        prompt = f"Target File: {filename}\nIssues to resolve:\n"
+        for iss in (issues or []):
+            prompt += f"- {iss}\n"
+        if feedback:
+            prompt += f"\nPrevious attempt rejected with error:\n{feedback}\nPlease fix these errors.\n"
+        prompt += f"\nOriginal Source Code:\n```{lang}\n{source_text}\n```\n"
+
+        payload = {
+            "model": target_model,
+            "prompt": prompt,
+            "system": system,
+            "stream": False,
+            "options": {
+                "temperature": 0.0,
+                "top_p": 0.9,
+                "num_predict": 4096,
+            }
+        }
+        try:
+            req = urllib.request.Request(
+                f"{self.base_url}/api/generate",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            t0 = time.perf_counter()
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                elapsed_s = time.perf_counter() - t0
+                if resp.status != 200:
+                    return None
+                data = json.loads(resp.read().decode("utf-8"))
+                raw = data.get("response", "")
+            cand = self._extract_code(raw, language=lang)
+            if not cand:
+                m = re.search(rf"```{lang}?\s*([\s\S]*?)\s*```", raw, re.IGNORECASE)
+                cand = m.group(1).strip() if m else raw.strip()
+            return cand if cand else None
+        except Exception as e:
+            logger.warning(f"generate_whole_file_repair failed: {e}")
+            return None
 
     def coordinate_repair_decision(
         self,
@@ -699,7 +787,9 @@ class OllamaClient:
             f"}}\n"
         )
 
-        url = f"{self.base_url}/api/generate"
+        from compiler.agent_security import ensure_loopback_endpoint
+        safe_base = ensure_loopback_endpoint(self.base_url)
+        url = f"{safe_base}/api/generate"
         payload = {
             "model": target_model,
             "prompt": prompt,

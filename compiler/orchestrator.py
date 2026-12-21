@@ -1,6 +1,7 @@
 # compiler/orchestrator.py
 from __future__ import annotations
 
+import secrets
 import time
 from enum import Enum
 from dataclasses import dataclass, field, asdict
@@ -25,6 +26,11 @@ from compiler.agents import (
     PythonSecurityAgent,
 )
 from compiler.languages import detect_language
+from compiler.agent_security import (
+    create_run_secret,
+    validate_agent_finding,
+    get_security_counts,
+)
 
 
 def _utc_now_iso() -> str:
@@ -139,8 +145,40 @@ class AgentOrchestrator:
         working_source = source_text
         raw_findings: List[Finding] = []
         telemetry: Dict[str, Any] = {"phase_durations_ms": {}, "agent_status": {}}
+        run_secret = create_run_secret()
+        source_line_count = len(working_source.splitlines()) if working_source else 1
 
         lang_id = detect_language(filename, language or (context.get("language") if context else None))
+
+        # Threat 4: Input Safety Guard
+        from compiler.agent_security import check_input_safety
+        is_safe, overload_reason = check_input_safety(working_source, language=lang_id)
+        if not is_safe:
+            return OrchestratorResult(
+                original_source=source_text,
+                working_source=source_text,
+                findings=[
+                    Finding.create(
+                        category=FindingCategory.SYSTEM,
+                        line=1,
+                        col=0,
+                        explanation=f"Input safety limits exceeded: {overload_reason}",
+                        severity=FindingSeverity.WARNING,
+                        status=FindingStatus.CONFIRMED,
+                        file_path=filename,
+                        metadata={"resource_overload": True, "reason": overload_reason},
+                    )
+                ],
+                root_cause_findings=[],
+                cascading_findings=[],
+                confirmed_security_findings=[],
+                possible_security_findings=[],
+                attempted_repairs=[],
+                user_decisions=[],
+                unresolved_findings=[],
+                agent_telemetry={"resource_overload": True, "reason": overload_reason},
+            )
+
         if lang_id == "python":
             active_agents = [
                 PythonSyntaxAgent(),
@@ -149,6 +187,10 @@ class AgentOrchestrator:
             ]
         else:
             active_agents = self.agents
+
+        # Threat 3: Ephemeral Run Nonce & Monotonic Message Sequence Tracking
+        run_nonce = secrets.token_hex(16)
+        msg_seq = 0
 
         # 1. Early Malicious Code Precheck
         t0_pre = time.perf_counter()
@@ -165,28 +207,42 @@ class AgentOrchestrator:
                 "CRITICAL": FindingSeverity.CRITICAL,
             }
             for pf in precheck_rep.findings:
-                raw_findings.append(
-                    Finding.create(
-                        category=FindingCategory.SECURITY,
-                        line=pf.line,
-                        col=pf.column,
-                        explanation=pf.explanation,
-                        severity=sev_map.get(pf.severity, FindingSeverity.HIGH),
-                        confidence=pf.confidence,
-                        status=FindingStatus.CONFIRMED if pf.is_malicious_intent else FindingStatus.POSSIBLE,
-                        file_path=filename,
-                        evidence=pf.evidence or pf.snippet,
-                        metadata={
-                            "precheck": True,
-                            "rule_id": pf.rule_id,
-                            "risk_level": pf.risk_level.value,
-                            "blocks_execution": pf.blocks_execution,
-                            "recommended_mitigation": pf.recommended_mitigation,
-                            "snippet": pf.snippet,
-                            "is_malicious_intent": pf.is_malicious_intent,
-                        },
-                    )
+                msg_seq += 1
+                f_candidate = Finding.create(
+                    category=FindingCategory.SECURITY,
+                    line=pf.line,
+                    col=pf.column,
+                    explanation=pf.explanation,
+                    severity=sev_map.get(pf.severity, FindingSeverity.HIGH),
+                    confidence=pf.confidence,
+                    status=FindingStatus.CONFIRMED if pf.is_malicious_intent else FindingStatus.POSSIBLE,
+                    file_path=filename,
+                    evidence=pf.evidence or pf.snippet,
+                    metadata={
+                        "precheck": True,
+                        "rule_id": pf.rule_id,
+                        "risk_level": pf.risk_level.value,
+                        "blocks_execution": pf.blocks_execution,
+                        "recommended_mitigation": pf.recommended_mitigation,
+                        "snippet": pf.snippet,
+                        "is_malicious_intent": pf.is_malicious_intent,
+                        "sender": "MaliciousCodePrecheck",
+                        "run_nonce": run_nonce,
+                        "seq_num": msg_seq,
+                    },
                 )
+                valid, _ = validate_agent_finding(
+                    "MaliciousCodePrecheck",
+                    f_candidate,
+                    source_line_count,
+                    run_secret,
+                    seq_num=msg_seq,
+                    run_nonce=run_nonce,
+                    expected_seq_num=msg_seq,
+                    expected_nonce=run_nonce,
+                )
+                if valid:
+                    raw_findings.append(f_candidate)
         except Exception as e:
             telemetry["agent_status"]["MaliciousCodePrecheck"] = f"FAILED: {str(e)}"
         finally:
@@ -197,7 +253,24 @@ class AgentOrchestrator:
             t0 = time.perf_counter()
             try:
                 findings = agent.analyze(working_source, filename=filename, context=context)
-                raw_findings.extend(findings)
+                for f in findings:
+                    msg_seq += 1
+                    if hasattr(f, "metadata") and isinstance(f.metadata, dict):
+                        f.metadata["sender"] = agent.name
+                        f.metadata["run_nonce"] = run_nonce
+                        f.metadata["seq_num"] = msg_seq
+                    valid, _ = validate_agent_finding(
+                        agent.name,
+                        f,
+                        source_line_count,
+                        run_secret,
+                        seq_num=msg_seq,
+                        run_nonce=run_nonce,
+                        expected_seq_num=msg_seq,
+                        expected_nonce=run_nonce,
+                    )
+                    if valid:
+                        raw_findings.append(f)
                 telemetry["agent_status"][agent.name] = "SUCCESS"
             except Exception as e:
                 # Catch analyzer crash gracefully, create a diagnostic finding, and proceed
@@ -242,6 +315,10 @@ class AgentOrchestrator:
             if f.status not in (FindingStatus.RESOLVED, FindingStatus.SUPPRESSED_CASCADING)
         ]
 
+        chk, rej, red = get_security_counts()
+        telemetry["agent_security"] = {"checked": chk, "rejected": rej, "redacted": red}
+        telemetry["agent_security_run_secret"] = run_secret
+
         return OrchestratorResult(
             original_source=original_source,
             working_source=working_source,
@@ -270,7 +347,10 @@ class AgentOrchestrator:
             key=lambda f: (f.location.line, f.location.col)
         )
 
-        syntax_findings = [f for f in sorted_findings if f.category == FindingCategory.SYNTAX]
+        syntax_findings = [
+            f for f in sorted_findings
+            if f.category == FindingCategory.SYNTAX and f.severity != FindingSeverity.INFO
+        ]
         has_syntax_errors = len(syntax_findings) > 0
 
         # Syntax cascading suppression:
@@ -344,6 +424,8 @@ class AgentOrchestrator:
         def priority_score(f: Finding) -> int:
             if f.status == FindingStatus.SUPPRESSED_CASCADING:
                 return 100
+            if f.severity == FindingSeverity.INFO:
+                return 90
             if f.category == FindingCategory.LEXICAL:
                 return 10
             if f.category == FindingCategory.SYNTAX and f.is_root_cause:

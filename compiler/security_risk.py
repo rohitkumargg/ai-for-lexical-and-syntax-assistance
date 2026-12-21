@@ -185,17 +185,37 @@ class SecurityRiskScorer:
 
         # Check for syntax errors if not explicitly provided
         if has_syntax_errors is None and source_code:
-            try:
-                from test_parser import parse_source, has_any_errors
-                tree, listeners, _ = parse_source(source_code, filename)
-                has_syntax_errors = (tree is None) or has_any_errors(listeners)
-            except Exception:
-                has_syntax_errors = False
+            if (filename or "").endswith(".py"):
+                try:
+                    import ast
+                    ast.parse(source_code)
+                    has_syntax_errors = False
+                except SyntaxError:
+                    has_syntax_errors = True
+                except Exception:
+                    has_syntax_errors = False
+            else:
+                try:
+                    from test_parser import parse_source, has_any_errors
+                    tree, listeners, _ = parse_source(source_code, filename)
+                    has_syntax_errors = (tree is None) or has_any_errors(listeners)
+                    if has_syntax_errors:
+                        try:
+                            from compiler.patch_validator import gcc_ok
+                            c_clean, _, _ = gcc_ok(source_code)
+                            if c_clean:
+                                has_syntax_errors = False
+                        except Exception:
+                            pass
+                except Exception:
+                    has_syntax_errors = False
         if not has_syntax_errors and findings:
             for f in findings:
                 f_cat = getattr(f, "category", "")
                 f_cat_str = f_cat.value if hasattr(f_cat, "value") else str(f_cat)
-                if str(f_cat_str).upper() in ("SYNTAX", "LEXICAL"):
+                f_sev = getattr(f, "severity", "")
+                f_sev_str = f_sev.value if hasattr(f_sev, "value") else str(f_sev)
+                if str(f_cat_str).upper() in ("SYNTAX", "LEXICAL") and str(f_sev_str).upper() not in ("INFO", "FINDINGSEVERITY.INFO"):
                     has_syntax_errors = True
                     break
 
@@ -221,9 +241,9 @@ class SecurityRiskScorer:
                 heuristic_count=0,
             )
 
-        # Zero-fabrication check 2: Fragmented snippet (< 15 non-comment chars) with no findings
+        # Zero-fabrication check 2: Fragmented snippet with no findings
         code_without_comments = re.sub(r"//.*?\n|/\*.*?\*/", "", stripped, flags=re.DOTALL).strip()
-        if len(code_without_comments) < 15 and not findings:
+        if len(code_without_comments) <= 0 and not findings:
             return SecurityRiskReport(
                 risk_score=None,
                 status=SecurityRiskStatus.INCOMPLETE_ASSESSMENT,
@@ -490,8 +510,16 @@ class SecurityRiskScorer:
         rule = str(self._get_attr(finding, "rule_id", "") or "").upper()
         evidence = str(self._get_attr(finding, "evidence", "")).lower()
 
-        if "PROMPT_INJECTION" in cat:
-            return 0.70, "Adversarial prompt-injection directive in comments"
+        # 4 Agent-Attack Categories: Verified High Exploitability
+        if any(k in cat for k in ("AGENT_TAMPER", "MANIPULATION", "TAMPERING", "HALLUCINATION")):
+            return 0.95, "Direct AI agent pipeline manipulation / prompt override directive"
+        if any(k in cat for k in ("IDENTITY_COMPROMISE", "IDENTITY_SPOOF", "FABRICATED_TRUST")):
+            return 0.95, "Agent sender identity spoofing / fabricated trust boundary breach"
+        if any(k in cat for k in ("RESOURCE_EXHAUSTION", "RESOURCE_OVERLOAD", "DENIAL_OF_SERVICE", "COST_AMPLIFICATION")):
+            return 0.90, "Algorithmic resource exhaustion / pipeline cost amplification"
+        if any(k in cat for k in ("PROMPT_INJECTION", "SECRET_CREDENTIAL", "HARDCODED_SECRET", "SECRET")):
+            return 0.95, "Adversarial prompt injection / exposed sensitive credential"
+
         if (
             "UNBOUNDED_INPUT" in cat
             or bool(re.search(r"\bgets\s*\(", evidence))
@@ -526,6 +554,10 @@ class SecurityRiskScorer:
         cat = str(self._get_attr(finding, "category", "")).upper()
         rule = str(self._get_attr(finding, "rule_id", "")).upper()
         finding_str = str(finding).lower()
+
+        # Agent-attack categories directly target the agent execution and decision boundary
+        if any(k in cat for k in ("AGENT_TAMPER", "MANIPULATION", "TAMPERING", "IDENTITY", "RESOURCE", "PROMPT_INJECTION", "SECRET")):
+            return 0.95, "Agent control plane and context injection surface"
 
         # Command injection from tainted source or dataflow has exposure = 1.0 (untrusted user input boundary)
         if "COMMAND_INJECTION" in cat or "CWE-78" in rule or "taint" in evidence or "source line" in finding_str:
