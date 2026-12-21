@@ -1,4 +1,4 @@
-﻿# SimpleC AI-Assisted Compiler & Security IDE
+# SimpleC AI-Assisted Compiler & Security IDE
 
 **Developer / Author:** ROHIT KUMAR GUPTA  
 **Roll No / Student ID:** 25csb1a74  

@@ -4418,6 +4418,12 @@ body {
     gap: 6px;
 }
 
+.agent-manipulation-grid {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)) !important;
+    gap: 8px !important;
+}
+
 .agent-finding-card {
     border: 1px solid var(--border-color);
     border-radius: 6px;

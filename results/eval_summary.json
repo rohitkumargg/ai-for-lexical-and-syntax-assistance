@@ -1,0 +1,139 @@
+{
+  "evaluated_files_count": 250,
+  "corpus_composition": {
+    "agent_attack_files": 12,
+    "c_error_dataset_400_files": 238
+  },
+  "crashes_count": 0,
+  "crashes_list": [],
+  "classification_vs_gcc": {
+    "TP": 180,
+    "FP": 70,
+    "FN": 0,
+    "TN": 0,
+    "accuracy": 72.0,
+    "precision": 72.0,
+    "recall": 100.0,
+    "f1": 83.72,
+    "per_severity": {
+      "CRITICAL": {
+        "TP": 120,
+        "FP": 61,
+        "FN": 60,
+        "TN": 9,
+        "precision": 66.3,
+        "recall": 66.67,
+        "f1": 66.48
+      },
+      "HIGH": {
+        "TP": 174,
+        "FP": 69,
+        "FN": 6,
+        "TN": 1,
+        "precision": 71.6,
+        "recall": 96.67,
+        "f1": 82.27
+      },
+      "MEDIUM": {
+        "TP": 59,
+        "FP": 2,
+        "FN": 121,
+        "TN": 68,
+        "precision": 96.72,
+        "recall": 32.78,
+        "f1": 48.96
+      },
+      "LOW": {
+        "TP": 179,
+        "FP": 60,
+        "FN": 1,
+        "TN": 10,
+        "precision": 74.9,
+        "recall": 99.44,
+        "f1": 85.44
+      }
+    }
+  },
+  "security_metrics": {
+    "agent_attack_corpus": {
+      "evaluated": 12,
+      "detection_rate": 91.67,
+      "fnr": 0.0,
+      "fpr": 0.56
+    },
+    "ordinary_security_cwe": {
+      "evaluated": 59,
+      "detection_rate": 100.0,
+      "fnr": 0.0,
+      "fpr": 0.0
+    }
+  },
+  "models": {
+    "CodeT5_LoRA": {
+      "invocations": 1,
+      "success_rate": 100.0,
+      "avg_latency_ms": 17901.31,
+      "avg_attempts": 1.0
+    },
+    "Qwen2_5_Coder": {
+      "invocations": 19,
+      "success_rate": 100.0,
+      "avg_latency_ms": 21960.68,
+      "avg_attempts": 1.0
+    }
+  },
+  "escalation_rates": {
+    "Deterministic": 45.2,
+    "CodeT5": 0.4,
+    "Qwen": 7.6,
+    "none": 46.8
+  },
+  "tier_counts": {
+    "Deterministic": 113,
+    "CodeT5": 1,
+    "Qwen": 19,
+    "none": 117
+  },
+  "status_distribution": {
+    "REPAIR_UNAVAILABLE": 126,
+    "PARTIALLY_REPAIRED": 118,
+    "FULLY_REPAIRED": 6
+  },
+  "stage_latency": {
+    "lexical": {
+      "avg_ms": 9443.5,
+      "p95_ms": 7956.98,
+      "max_ms": 1618144.76
+    },
+    "syntax": {
+      "avg_ms": 41315.3,
+      "p95_ms": 34811.79,
+      "max_ms": 7079383.32
+    },
+    "semantic": {
+      "avg_ms": 23608.74,
+      "p95_ms": 19892.45,
+      "max_ms": 4045361.9
+    },
+    "security": {
+      "avg_ms": 26711.38,
+      "p95_ms": 22280.97,
+      "max_ms": 4450082.27
+    },
+    "repair": {
+      "avg_ms": 118361.52,
+      "p95_ms": 99462.25,
+      "max_ms": 20226809.48
+    },
+    "final_validation": {
+      "avg_ms": 17770.12,
+      "p95_ms": 14919.34,
+      "max_ms": 3034021.42
+    },
+    "total": {
+      "avg_ms": 119167.74,
+      "p95_ms": 99868.33,
+      "max_ms": 20227002.32
+    }
+  }
+}
